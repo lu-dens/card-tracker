@@ -50,7 +50,8 @@ li .x.armed{color:var(--warn);font-size:13px}
 .inline input{flex:1}
 .tools{display:flex;gap:8px;flex-wrap:wrap}
 .msg{font-size:12px;color:var(--sub);margin-top:8px;min-height:1em}
-.mnav{display:flex;align-items:center;justify-content:space-between;margin:4px 0 12px}
+.mnav{display:flex;align-items:center;justify-content:space-between;margin:4px 0 2px}
+.range{text-align:center;font-size:12px;color:var(--sub);margin-bottom:12px}
 .mnav h1{margin:0;font-size:19px}
 .mnav button{background:none;color:var(--ink);border:1px solid var(--line);width:40px;height:40px;padding:0;font-size:20px;font-weight:400;border-radius:10px}
 .mnav button:disabled{opacity:.3}
@@ -76,8 +77,11 @@ li .x.armed{color:var(--warn);font-size:13px}
   try{ if(navigator.storage&&navigator.storage.persist) navigator.storage.persist(); }catch(e){}
 
   var pad=function(n){return String(n).padStart(2,'0');};
+  var shift=function(m,k){var p=m.split('-'),y=+p[0],mo=+p[1]-1+k;y+=Math.floor(mo/12);mo=((mo%12)+12)%12;return y+'-'+pad(mo+1);};
   var today=function(){var d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());};
-  var thisMonth=function(){return today().slice(0,7);};
+  var START_DAY=5; // 매달 5일 입금 기준
+  var periodOf=function(ds){var t=String(ds); var ym=t.slice(0,7); if(!/^\d{4}-\d{2}$/.test(ym)) return ''; return (+t.slice(8,10)<START_DAY)?shift(ym,-1):ym;};
+  var thisMonth=function(){return periodOf(today());};
   var ui={month:thisMonth(),budget:false,backup:false,msg:''};
 
   function save(){ try{localStorage.setItem(KEY,JSON.stringify(state)); storageOk=true;}catch(e){storageOk=false;} render(); }
@@ -85,18 +89,18 @@ li .x.armed{color:var(--warn);font-size:13px}
   var esc=function(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});};
   var fmtDay=function(s){var p=String(s).split('-');return p.length===3?(+p[1])+'월 '+(+p[2])+'일':s;};
   var fmtMonth=function(m){var p=m.split('-');return (+p[0])+'년 '+(+p[1])+'월';};
-  var shift=function(m,k){var p=m.split('-'),y=+p[0],mo=+p[1]-1+k;y+=Math.floor(mo/12);mo=((mo%12)+12)%12;return y+'-'+pad(mo+1);};
+  var fmtRange=function(m){var n=shift(m,1);return (+m.split('-')[1])+'월 '+START_DAY+'일 ~ '+(+n.split('-')[1])+'월 '+(START_DAY-1)+'일';};
   var num=function(v){return parseInt(String(v).replace(/[^0-9]/g,''),10)||0;};
   var budgetOf=function(m){
     if(typeof state.budgets[m]==='number') return state.budgets[m];
     var keys=Object.keys(state.budgets).filter(function(k){return k<m;}).sort();
     return keys.length?state.budgets[keys[keys.length-1]]:state.budget;
   };
-  var itemsOf=function(m){return state.items.filter(function(i){return String(i.date).slice(0,7)===m;});};
+  var itemsOf=function(m){return state.items.filter(function(i){return periodOf(i.date)===m;});};
   var sum=function(a){return a.reduce(function(x,y){return x+y.amount;},0);};
   var firstMonth=function(){
     var f=thisMonth();
-    state.items.forEach(function(i){var k=String(i.date).slice(0,7); if(/^\d{4}-\d{2}$/.test(k)&&k<f) f=k;});
+    state.items.forEach(function(i){var k=periodOf(i.date); if(k&&k<f) f=k;});
     return f;
   };
   // carryOf(m): 전월까지 남은(또는 초과한) 금액
@@ -115,7 +119,7 @@ li .x.armed{color:var(--warn);font-size:13px}
     list.sort(function(a,c){return a.date<c.date?1:a.date>c.date?-1:c.id-a.id;});
 
     var h='<div class="title">법인카드 사용 내역</div>';
-    h+='<div class="mnav"><button id="pv" aria-label="이전 달">‹</button><h1>'+fmtMonth(m)+'</h1><button id="nx" aria-label="다음 달"'+(m>=cur?' disabled':'')+'>›</button></div>';
+    h+='<div class="mnav"><button id="pv" aria-label="이전 달">‹</button><h1>'+fmtMonth(m)+'</h1><button id="nx" aria-label="다음 달"'+(m>=cur?' disabled':'')+'>›</button></div><div class="range">'+fmtRange(m)+'</div>';
     h+='<div class="card'+(left<0?' over':'')+'"><div class="lbl">'+(left<0?'초과 금액':'남은 금액')+'</div><div class="big">'+won(Math.abs(left))+'</div>';
     h+='<div class="bar"><i style="width:'+pct+'%"></i></div>';
     h+='<div class="row"><div><div class="lbl">사용</div><div class="num">'+won(used)+'</div></div><div><div class="lbl">사용 가능</div><div class="num">'+won(avail)+'</div></div><div style="text-align:right"><button class="ghost" id="eb">지급액 변경</button></div></div>';
@@ -123,7 +127,7 @@ li .x.armed{color:var(--warn);font-size:13px}
     if(ui.budget) h+='<form class="inline" id="bf"><input id="bv" inputmode="numeric" value="'+b+'"><button>저장</button></form>';
     h+='</div>';
 
-    var defDate = m===cur ? today() : m+'-01';
+    var defDate = m===cur ? today() : m+'-'+pad(START_DAY);
     h+='<div class="card"><form class="add" id="f"><input class="full" id="p" placeholder="사용처 (예: 다이소 - 사무실 휴지)" required autocomplete="off">';
     h+='<input id="a" inputmode="numeric" placeholder="금액" required autocomplete="off"><input id="d" type="date" value="'+defDate+'" required>';
     h+='<input class="full" id="n" placeholder="메모 (선택)" autocomplete="off"><button class="full">추가</button></form></div>';
@@ -135,12 +139,12 @@ li .x.armed{color:var(--warn);font-size:13px}
     });
     h+='</ul></div>';
 
-    var ms={}; ms[cur]=1; state.items.forEach(function(i){ms[String(i.date).slice(0,7)]=1;});
+    var ms={}; ms[cur]=1; state.items.forEach(function(i){var k=periodOf(i.date); if(k) ms[k]=1;});
     var months=Object.keys(ms).filter(function(k){return /^\d{4}-\d{2}$/.test(k);}).sort().reverse();
     h+='<div class="card"><div class="lbl" style="margin-bottom:4px">월별 보기</div><ul class="months">';
     months.forEach(function(k){
       var bb=budgetOf(k)+carryOf(k), u=sum(itemsOf(k)), l=bb-u;
-      h+='<li data-m="'+k+'"'+(k===m?' class="cur"':'')+'><div class="m"><div class="p">'+fmtMonth(k)+'</div><div class="d">'+itemsOf(k).length+'건</div></div><div><div class="num">'+won(u)+'</div><div class="lft">'+(l<0?'초과 '+won(-l):'남음 '+won(l))+'</div></div></li>';
+      h+='<li data-m="'+k+'"'+(k===m?' class="cur"':'')+'><div class="m"><div class="p">'+fmtMonth(k)+'</div><div class="d">'+fmtRange(k)+' · '+itemsOf(k).length+'건</div></div><div><div class="num">'+won(u)+'</div><div class="lft">'+(l<0?'초과 '+won(-l):'남음 '+won(l))+'</div></div></li>';
     });
     h+='</ul></div>';
 
@@ -162,7 +166,7 @@ li .x.armed{color:var(--warn);font-size:13px}
       var d=document.getElementById('d').value||today();
       if(!amt||!place) return;
       state.items.push({id:Date.now(),place:place,amount:amt,date:d,memo:document.getElementById('n').value.trim()});
-      ui.month=d.slice(0,7);
+      ui.month=periodOf(d)||cur;
       save();
     };
     document.getElementById('eb').onclick=function(){ui.budget=!ui.budget;render();};
