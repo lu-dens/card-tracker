@@ -51,6 +51,7 @@ li .x.armed{color:var(--warn);font-size:13px}
 .tools{display:flex;gap:8px;flex-wrap:wrap}
 .msg{font-size:12px;color:var(--sub);margin-top:8px;min-height:1em}
 .mnav{display:flex;align-items:center;justify-content:space-between;margin:4px 0 2px}
+.bform{display:grid;gap:6px;margin-top:10px}
 .range{text-align:center;font-size:12px;color:var(--sub);margin-bottom:12px}
 .mnav h1{margin:0;font-size:19px}
 .mnav button{background:none;color:var(--ink);border:1px solid var(--line);width:40px;height:40px;padding:0;font-size:20px;font-weight:400;border-radius:10px}
@@ -67,11 +68,11 @@ li .x.armed{color:var(--warn);font-size:13px}
 <script>
 (function(){
   var KEY='card-tracker-v1';
-  var state={budget:500000,budgets:{},items:[]};
+  var state={budget:500000,budgets:{},paydays:{},items:[]};
   var storageOk=true;
   function norm(s){
     if(!s||!Array.isArray(s.items)) return null;
-    return {budget:typeof s.budget==='number'?s.budget:500000, budgets:(s.budgets&&typeof s.budgets==='object')?s.budgets:{}, items:s.items};
+    return {budget:typeof s.budget==='number'?s.budget:500000, budgets:(s.budgets&&typeof s.budgets==='object')?s.budgets:{}, paydays:(s.paydays&&typeof s.paydays==='object')?s.paydays:{}, items:s.items};
   }
   try{var raw=localStorage.getItem(KEY); if(raw){var n=norm(JSON.parse(raw)); if(n) state=n;}}catch(e){storageOk=false;}
   try{ if(navigator.storage&&navigator.storage.persist) navigator.storage.persist(); }catch(e){}
@@ -79,8 +80,46 @@ li .x.armed{color:var(--warn);font-size:13px}
   var pad=function(n){return String(n).padStart(2,'0');};
   var shift=function(m,k){var p=m.split('-'),y=+p[0],mo=+p[1]-1+k;y+=Math.floor(mo/12);mo=((mo%12)+12)%12;return y+'-'+pad(mo+1);};
   var today=function(){var d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());};
-  var START_DAY=5; // 매달 5일 입금 기준
-  var periodOf=function(ds){var t=String(ds); var ym=t.slice(0,7); if(!/^\d{4}-\d{2}$/.test(ym)) return ''; return (+t.slice(8,10)<START_DAY)?shift(ym,-1):ym;};
+  var START_DAY=5; // 매달 5일 입금 (주말·공휴일이면 그 전 평일)
+  // 음력 명절(설·추석 연휴 3일) — 2026~2030
+  var LUNAR={2026:['02-16','02-17','02-18','09-24','09-25','09-26'],2027:['02-06','02-07','02-08','09-14','09-15','09-16'],2028:['01-26','01-27','01-28','10-02','10-03','10-04'],2029:['02-12','02-13','02-14','09-21','09-22','09-23'],2030:['02-02','02-03','02-04','09-11','09-12','09-13'],
+    BUDDHA:{2026:'05-24',2027:'05-13',2028:'05-02',2029:'05-20',2030:'05-09'}};
+  var _hol={};
+  var toD=function(s){var p=s.split('-');return new Date(+p[0],+p[1]-1,+p[2]);};
+  var fromD=function(d){return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());};
+  var addDay=function(s,k){var d=toD(s);d.setDate(d.getDate()+k);return fromD(d);};
+  var dow=function(s){return toD(s).getDay();};
+  function holidays(y){
+    if(_hol[y]) return _hol[y];
+    var H={}, add=function(md){H[y+'-'+md]=1;};
+    var fixedSub=['03-01','05-05','08-15','10-03','10-09','12-25'];
+    ['01-01','06-06'].concat(fixedSub).forEach(add);
+    var lunar=LUNAR[y]||[]; lunar.forEach(add);
+    var bud=LUNAR.BUDDHA[y]; if(bud) add(bud);
+    var subs=[];
+    var nextFree=function(s){var d=addDay(s,1);while(dow(d)===0||dow(d)===6||H[d])d=addDay(d,1);return d;};
+    // 설·추석: 연휴 중 일요일 또는 다른 공휴일과 겹치면 연휴 다음 첫 평일
+    for(var i=0;i<lunar.length;i+=3){
+      var grp=lunar.slice(i,i+3).map(function(md){return y+'-'+md;});
+      var clash=grp.some(function(d){return dow(d)===0;})||grp.some(function(d){return fixedSub.concat(['01-01','06-06']).indexOf(d.slice(5))>=0||(bud&&d.slice(5)===bud);});
+      if(clash) subs.push(nextFree(grp[2]));
+    }
+    // 삼일절·어린이날·광복절·개천절·한글날·성탄절·부처님오신날: 주말이거나 다른 공휴일과 겹치면 다음 첫 평일
+    fixedSub.concat(bud?[bud]:[]).forEach(function(md){
+      var d=y+'-'+md;
+      var overlap=lunar.indexOf(md)>=0||(bud&&md!==bud&&md===bud);
+      if(dow(d)===0||dow(d)===6||overlap) subs.push(nextFree(d));
+    });
+    subs.forEach(function(d){H[d]=1;});
+    _hol[y]=H; return H;
+  }
+  var isOff=function(s){var w=dow(s);return w===0||w===6||!!holidays(+s.slice(0,4))[s];};
+  // 그 달의 입금일
+  var payDay=function(m){
+    if(state.paydays&&state.paydays[m]) return state.paydays[m];
+    var d=m+'-'+pad(START_DAY), n=0; while(isOff(d)&&n<15){d=addDay(d,-1);n++;} return d;
+  };
+  var periodOf=function(ds){var t=String(ds); var ym=t.slice(0,7); if(!/^\d{4}-\d{2}-\d{2}$/.test(t)) return ''; return t<payDay(ym)?shift(ym,-1):ym;};
   var thisMonth=function(){return periodOf(today());};
   var ui={month:thisMonth(),budget:false,backup:false,msg:''};
 
@@ -89,7 +128,8 @@ li .x.armed{color:var(--warn);font-size:13px}
   var esc=function(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});};
   var fmtDay=function(s){var p=String(s).split('-');return p.length===3?(+p[1])+'월 '+(+p[2])+'일':s;};
   var fmtMonth=function(m){var p=m.split('-');return (+p[0])+'년 '+(+p[1])+'월';};
-  var fmtRange=function(m){var n=shift(m,1);return (+m.split('-')[1])+'월 '+START_DAY+'일 ~ '+(+n.split('-')[1])+'월 '+(START_DAY-1)+'일';};
+  var md=function(s){var p=s.split('-');return (+p[1])+'월 '+(+p[2])+'일';};
+  var fmtRange=function(m){return md(payDay(m))+' ~ '+md(addDay(payDay(shift(m,1)),-1));};
   var num=function(v){return parseInt(String(v).replace(/[^0-9]/g,''),10)||0;};
   var budgetOf=function(m){
     if(typeof state.budgets[m]==='number') return state.budgets[m];
@@ -122,12 +162,12 @@ li .x.armed{color:var(--warn);font-size:13px}
     h+='<div class="mnav"><button id="pv" aria-label="이전 달">‹</button><h1>'+fmtMonth(m)+'</h1><button id="nx" aria-label="다음 달"'+(m>=cur?' disabled':'')+'>›</button></div><div class="range">'+fmtRange(m)+'</div>';
     h+='<div class="card'+(left<0?' over':'')+'"><div class="lbl">'+(left<0?'초과 금액':'남은 금액')+'</div><div class="big">'+won(Math.abs(left))+'</div>';
     h+='<div class="bar"><i style="width:'+pct+'%"></i></div>';
-    h+='<div class="row"><div><div class="lbl">사용</div><div class="num">'+won(used)+'</div></div><div><div class="lbl">사용 가능</div><div class="num">'+won(avail)+'</div></div><div style="text-align:right"><button class="ghost" id="eb">지급액 변경</button></div></div>';
+    h+='<div class="row"><div><div class="lbl">사용</div><div class="num">'+won(used)+'</div></div><div><div class="lbl">사용 가능</div><div class="num">'+won(avail)+'</div></div><div style="text-align:right"><button class="ghost" id="eb">지급액·입금일</button></div></div>';
     h+='<div class="calc">이번 달 지급 '+won(b)+(carry? (carry>0?' + 전월 이월 '+won(carry):' − 전월 초과 '+won(-carry)) : ' (이월 없음)')+'</div>';
-    if(ui.budget) h+='<form class="inline" id="bf"><input id="bv" inputmode="numeric" value="'+b+'"><button>저장</button></form>';
+    if(ui.budget) h+='<form id="bf" class="bform"><label class="lbl">이 달 지급액</label><input id="bv" inputmode="numeric" value="'+b+'"><label class="lbl">이 달 입금일</label><input id="bd" type="date" value="'+payDay(m)+'"><button>저장</button></form>';
     h+='</div>';
 
-    var defDate = m===cur ? today() : m+'-'+pad(START_DAY);
+    var defDate = m===cur ? today() : payDay(m);
     h+='<div class="card"><form class="add" id="f"><input class="full" id="p" placeholder="사용처 (예: 다이소 - 사무실 휴지)" required autocomplete="off">';
     h+='<input id="a" inputmode="numeric" placeholder="금액" required autocomplete="off"><input id="d" type="date" value="'+defDate+'" required>';
     h+='<input class="full" id="n" placeholder="메모 (선택)" autocomplete="off"><button class="full">추가</button></form></div>';
@@ -171,7 +211,11 @@ li .x.armed{color:var(--warn);font-size:13px}
     };
     document.getElementById('eb').onclick=function(){ui.budget=!ui.budget;render();};
     var bf=document.getElementById('bf');
-    if(bf) bf.onsubmit=function(e){e.preventDefault();var v=num(document.getElementById('bv').value);if(v){state.budgets[ui.month]=v;if(ui.month>=cur)state.budget=v;ui.budget=false;save();}};
+    if(bf) bf.onsubmit=function(e){e.preventDefault();var v=num(document.getElementById('bv').value);var pd=document.getElementById('bd').value;
+      if(v){state.budgets[ui.month]=v;if(ui.month>=cur)state.budget=v;}
+      if(!state.paydays) state.paydays={};
+      if(pd&&pd!==payDay(ui.month)){state.paydays[ui.month]=pd;}
+      ui.budget=false;ui.month=thisMonth()<ui.month?thisMonth():ui.month;save();};
     Array.prototype.forEach.call(document.querySelectorAll('.months li'),function(li){
       li.onclick=function(){ui.month=li.dataset.m;ui.budget=false;render();top();};
     });
